@@ -12,6 +12,10 @@
 #include <ttf/TtfFamily.h>
 #include <ttf/TtfFont.h>
 
+#if SERIAL_TEST_API
+#include <Arduino.h>
+#endif
+
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -177,9 +181,21 @@ std::unique_ptr<TtfFontSet> loadSet(NorFlash& flash, const ttf::FileSource (*sou
                                     bool* forNow) {
   uint8_t identity[glyphstore::kIdentityBytes];
   ttf::setIdentity(identities, count, identity);
+#if SERIAL_TEST_API
+  const auto before = ESP.getFreeHeap();
+  const auto pages = flash.freeMapPages();
+  const auto start = micros();
+#endif
   auto set = makeUniqueNoThrow<TtfFontSet>(flash);
   *forNow = !set;
-  if (!set || !set->load(sources, count, identity, onColdLoad, install)) {
+  const bool ok = set && set->load(sources, count, identity, onColdLoad, install);
+#if SERIAL_TEST_API
+  const auto elapsed = micros() - start;
+  LOG_INF("IFG", "load ok=%d us=%lu before=%u after=%u minheap=%u largest=%u pages=%u remaining=%u", ok,
+          static_cast<unsigned long>(elapsed), before, ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap(),
+          pages, flash.freeMapPages());
+#endif
+  if (!ok) {
     *forNow = *forNow || set->failedForNow();
     return nullptr;
   }

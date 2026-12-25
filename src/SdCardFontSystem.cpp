@@ -98,7 +98,14 @@ bool ttfFamilyFits(const uint32_t* fileBytes, const uint32_t* sdBytes, const uin
   // an error for every TTF family on the card, at every boot.
   if (!FlashArea::get()) return false;
   FlashAreaRegion flash;
-  return flash.begin() && ttf::fitsStore(fileBytes, sdBytes, count, flash.size(), flash.freeMapPages());
+  if (!flash.begin()) return false;
+  const auto pages = flash.freeMapPages();
+  const bool fits = ttf::fitsStore(fileBytes, sdBytes, count, flash.size(), pages);
+#if SERIAL_TEST_API
+  LOG_INF("IFG", "probe styles=%u bytes=%lu pages=%lu fits=%d", count, static_cast<unsigned long>(flash.size()),
+          static_cast<unsigned long>(pages), fits);
+#endif
+  return fits;
 }
 
 }  // namespace
