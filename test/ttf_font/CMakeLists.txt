@@ -82,3 +82,15 @@ target_compile_options(TtfFontTest PRIVATE ${TTF_SANITIZERS})
 target_link_options(TtfFontTest PRIVATE ${TTF_SANITIZERS})
 
 gtest_discover_tests(TtfFontTest DISCOVERY_TIMEOUT 60)
+
+# Optional Linux benchmark. Reuse the loader's source list without the test runner or sanitizer overhead.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  get_target_property(loader TtfFontTest SOURCES)
+  list(FILTER loader EXCLUDE REGEX "Test[.]cpp$|SdCardFontRegistry[.]cpp$")
+  set(poc ${REPO_ROOT}/tools/intra-family)
+  add_executable(IntraFamilyBench EXCLUDE_FROM_ALL ${loader} ${poc}/bench.cpp
+    ${REPO_ROOT}/lib/Epub/Epub/BackupFont.cpp ${REPO_ROOT}/test/book_metadata_cache/AllocationRefusal.cpp)
+  target_include_directories(IntraFamilyBench PRIVATE ${poc} ${REPO_ROOT}/lib/Epub
+    ${REPO_ROOT}/test/book_metadata_cache $<TARGET_PROPERTY:TtfFontTest,INCLUDE_DIRECTORIES>)
+  target_link_libraries(IntraFamilyBench PRIVATE crosspoint_test_common)
+endif()
