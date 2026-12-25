@@ -41,8 +41,7 @@
 #include "parsers/ChapterHtmlSlimParser.h"
 
 namespace {
-constexpr uint8_t SECTION_FILE_VERSION = 149;  // v149: tokens may use an italic face's upright sibling.
-                                               // v148: text-align is inherited, and a paragraph below a rule or a
+constexpr uint8_t SECTION_FILE_VERSION = 148;  // v148: text-align is inherited, and a paragraph below a rule or a
                                                // table takes no alignment, size or indent from the block before;
                                                // a table's caption is centered;
                                                // v147: a table's columns are as wide as their text needs, and
@@ -589,11 +588,12 @@ void Section::becomeCarried(const BuildParams& p) {
 }
 
 uint32_t Section::calculatePropertyHash(const BuildParams& p) {
+  constexpr uint8_t uprightFallbackVersion = 2;
   uint8_t buffer[108];
   static_assert(sizeof(buffer) >= 23 + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint16_t) +
                                       BlockFontFamilies::kMaxFamilies * 3 * sizeof(int32_t) + sizeof(uint8_t) +
                                       sizeof(uint32_t) + sizeof(uint8_t) + sizeof(uint8_t) + sizeof(int32_t) +
-                                      sizeof(bool),
+                                      sizeof(bool) + sizeof(uprightFallbackVersion),
                 "the settings (23 B), Book's style line spacing, every family, the vertical request, the "
                 "hyphenation patterns, the body size, the paragraph indent, the backup font and the code style fit");
   size_t offset = 0;
@@ -659,6 +659,8 @@ uint32_t Section::calculatePropertyHash(const BuildParams& p) {
   // Only when there is one: a book in a built-in font keeps its key. One in a font from the card is laid out again.
   if (p.backupFontId != 0) {
     append(&p.backupFontId, sizeof(p.backupFontId));
+    // Native TTF runs may now switch style. Keep the file format and every other layout's key.
+    if (p.fontSizeLadder.native()) append(&uprightFallbackVersion, sizeof(uprightFallbackVersion));
   }
   // Only when on: a layout without it keeps its key.
   if (p.codeStyle) {
