@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 EVENTS = {
-    "probe": "probe styles=", "load": "load ok=", "fallback": "clusters regular=",
+    "version": "VERSION:version=", "probe": "probe styles=", "load": "load ok=", "fallback": "clusters regular=",
     "page": "Page summary:", "turn": "PageTurn stats:", "heap": "HEAP_OK:free=",
     "ttf": r"TTF:(?:families=|none)", "section": r"createSectionFile spine=-?\d+ done: total=",
     "install": r"famil(?:y|ies) installed:", "memory": r"famil(?:y|ies) loaded: \d+ B scratch",
@@ -30,6 +30,8 @@ def export(path):
         if kind == "memory":
             for key, value in zip(("scratch_B", "sd_cache_B", "style_B"), re.findall(r"(\d+) B ", line)):
                 fields[key] = value
+        if kind == "version":
+            fields.update(re.findall(r"(commit|board)=([\w-]+)", line))
         rows.append(dict(seconds=line.split()[0], event=kind, **fields))
     with path.with_suffix(".csv").open("w", newline="") as f:
         columns = sorted({key for row in rows for key in row} - {"seconds", "event"})
@@ -42,7 +44,7 @@ def export(path):
 def capture(port, path):
     import serial
     with path.open("x") as f, serial.Serial(port, 115200, timeout=0.25) as dev:
-        dev.write(b"\r\n")
+        dev.write(b"\r\nCMD:VERSION\r\n")
         start = time.monotonic()
         next_query = 2
         pending = bytearray()
