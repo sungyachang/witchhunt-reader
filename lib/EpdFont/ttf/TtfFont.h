@@ -150,6 +150,10 @@ class TtfFont {
       return owner->ownsBitmap(glyph, bitmap);
     }
     void prefetch(const char* utf8Text) override { owner->prefetch(*size, style, utf8Text); }
+    bool hasNativeItalic(const uint8_t requested) const override {
+      return requested == style && (style & 2) && !owner->synthetic(style) && owner->draws(style & 1) &&
+             !owner->synthetic(style & 1);
+    }
     bool drawsGlyphKeys() const override { return true; }
     void prefetchGlyphs(const uint16_t* glyphs, const size_t count) override {
       owner->prefetchGlyphs(*size, style, glyphs, count);

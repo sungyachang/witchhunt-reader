@@ -24,8 +24,8 @@ class GfxRenderer;
 // a page then prewarms and draws them as runs of one font, where a lookup per glyph would go back and forth between
 // two fonts' compressed groups.
 //
-// Per character outside ASCII, with the marks that follow it: the word's font when it has all of it, else the backup
-// when that has all of it, else what the word's font shows for a character it lacks (a blank, a lookalike, U+FFFD). A
+// Outside ASCII, keep the base and its marks together. Try the requested face, then a real italic's matching
+// upright face, then the backup, then the original font's missing glyph (a blank, a lookalike, U+FFFD). A
 // font without U+FFFD would show nothing at all: that goes to the backup too, whose U+FFFD says something is missing.
 class BackupFont {
  public:
@@ -43,12 +43,16 @@ class BackupFont {
         backupFontId_(backupFontId),
         ladder_(ladder) {}
 
+#if SERIAL_TEST_API
+  ~BackupFont();
+#endif
   // A stretch of a word in one font, from byte `at` to the next run's or the word's end.
   struct Run {
     size_t at;
     bool backup;
+    EpdFontFamily::Style style;
   };
-  // The runs of `word`, set in `style` in the font of `fontSlot`; none when all of it stays in that font. Valid until
+  // The runs of `word`, set in `style` in the font of `fontSlot`; none when font and style stay unchanged. Valid until
   // the next call. Under RenderLock, as every lookup in a font.
   std::span<const Run> runsOf(const std::string& word, EpdFontFamily::Style style, uint8_t fontSlot);
 
@@ -56,13 +60,17 @@ class BackupFont {
   TextBlock::WordFont at(TextScale size) const;
 
  private:
-  enum class Font : uint8_t { Words, Backup, Either };
+  enum class Font : uint8_t { Words, Upright, Backup, Either };
   // Where the character `cp` and the marks after it, up to `end`, are drawn. Either: it draws nothing of its own.
   Font fontFor(uint32_t cp, const unsigned char* marks, const unsigned char* end, int wordFontId,
-               EpdFontFamily::Style style) const;
+               EpdFontFamily::Style style, bool tryUpright) const;
   bool covers(int fontId, uint32_t cp, const unsigned char* marks, const unsigned char* end,
               EpdFontFamily::Style style) const;
 
+#if SERIAL_TEST_API
+  uint32_t upright_[2] = {};
+  uint32_t external_ = 0;
+#endif
   const GfxRenderer& renderer_;
   int bodyFontId_;
   const BlockFontFamilies* families_;

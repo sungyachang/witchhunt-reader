@@ -2,6 +2,7 @@
 
 #include <GfxRenderer.h>
 #include <GlyphFallback.h>
+#include <Logging.h>
 #include <MarkOverlay.h>
 #include <UnicodeSpace.h>
 #include <Utf8.h>
@@ -19,7 +20,17 @@ bool drawsNothing(const uint32_t cp) {
 // Drawn over the character before it, so in the font that character is in.
 bool joinsTheCharacterBefore(const uint32_t cp) { return overlaysItsBase(cp) || utf8IsDefaultIgnorable(cp); }
 
+EpdFontFamily::Style upright(EpdFontFamily::Style style) {
+  return static_cast<EpdFontFamily::Style>(style & ~EpdFontFamily::ITALIC);
+}
+
 }  // namespace
+
+#if SERIAL_TEST_API
+BackupFont::~BackupFont() {
+  LOG_INF("IFG", "clusters regular=%u bold=%u external=%u", upright_[0], upright_[1], external_);
+}
+#endif
 
 bool BackupFont::covers(const int fontId, const uint32_t cp, const unsigned char* marks, const unsigned char* const end,
                         const EpdFontFamily::Style style) const {
@@ -33,7 +44,7 @@ bool BackupFont::covers(const int fontId, const uint32_t cp, const unsigned char
 
 BackupFont::Font BackupFont::fontFor(const uint32_t cp, const unsigned char* const marks,
                                      const unsigned char* const end, const int wordFontId,
-                                     const EpdFontFamily::Style style) const {
+                                     const EpdFontFamily::Style style, const bool tryUpright) const {
   if (marks == end) {
     if (cp < 0x80) return Font::Words;
     if (drawsNothing(cp)) return Font::Either;
@@ -41,6 +52,7 @@ BackupFont::Font BackupFont::fontFor(const uint32_t cp, const unsigned char* con
   if (covers(wordFontId, cp, marks, end, style)) return Font::Words;
   // A font without a space is one that is not loaded just now: its answers say nothing about what it has.
   if (!renderer_.hasGlyph(wordFontId, ' ', style)) return Font::Words;
+  if (tryUpright && covers(wordFontId, cp, marks, end, upright(style))) return Font::Upright;
   if (covers(backupFontId_, cp, marks, end, style)) return Font::Backup;
   if (cp < 0x80 || drawsNothing(cp) || renderer_.hasGlyph(wordFontId, cp, style)) return Font::Words;
   const uint32_t lookalike = fallbackGlyphCodepoint(cp);
@@ -56,7 +68,8 @@ std::span<const BackupFont::Run> BackupFont::runsOf(const std::string& word, con
   const BlockFontFamilies::Family* const family = families_ ? families_->family(fontSlot) : nullptr;
   const int wordFontId = family ? family->bodyFontId : bodyFontId_;
   runs_.clear();
-  bool anyBackup = false;
+  const bool tryUpright = (style & EpdFontFamily::ITALIC) && renderer_.hasNativeItalic(wordFontId, style);
+  bool changed = false;
   const auto* const begin = reinterpret_cast<const unsigned char*>(word.c_str());
   const auto* const end = begin + word.size();
   const unsigned char* p = begin;
@@ -69,14 +82,19 @@ std::span<const BackupFont::Run> BackupFont::runsOf(const std::string& word, con
       if (!joinsTheCharacterBefore(utf8NextCodepoint(&next))) break;
       p = next;
     }
-    const Font font = fontFor(cp, marks, p, wordFontId, style);
+    const Font font = fontFor(cp, marks, p, wordFontId, style, tryUpright);
     if (font == Font::Either) continue;
     const bool backup = font == Font::Backup;
-    if (!runs_.empty() && runs_.back().backup == backup) continue;
-    runs_.push_back({at, backup});
-    anyBackup |= backup;
+    const auto effective = font == Font::Upright ? upright(style) : style;
+#if SERIAL_TEST_API
+    if (font == Font::Upright) ++upright_[style & EpdFontFamily::BOLD];
+    if (backup) ++external_;
+#endif
+    if (!runs_.empty() && runs_.back().backup == backup && runs_.back().style == effective) continue;
+    runs_.push_back({at, backup, effective});
+    changed |= font != Font::Words;
   }
-  if (!anyBackup) return {};
+  if (!changed) return {};
   return runs_;
 }
 
