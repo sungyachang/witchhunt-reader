@@ -5,6 +5,15 @@ on:
 permissions:
   contents: read
 jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install 'clang-format==21.1.8'
+      - run: clang-format --version && clang-format --dry-run --Werror lib/EpdFont/GlyphProvider.h lib/EpdFont/ttf/TtfFont.h lib/Epub/Epub/BackupFont.cpp lib/Epub/Epub/BackupFont.h lib/Epub/Epub/ParsedText.cpp lib/GfxRenderer/GfxRenderer.cpp lib/GfxRenderer/GfxRenderer.h test/epub_pipeline/BackupFontPipelineTest.cpp test/epub_pipeline/GfxRenderer.h test/word_size_layout/BackupFontTest.cpp test/word_size_layout/GfxRenderer.h test/ttf_font/TtfFontTest.cpp
   build:
     # Every board is its own binary (the C3 X3/X4 pair shares one), so each
     # gets its own leg. fail-fast is off so a break on one board still reports
