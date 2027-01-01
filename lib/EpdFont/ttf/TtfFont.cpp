@@ -326,8 +326,8 @@ bool TtfFontSet::load(const Files* families, const uint8_t count, const uint8_t 
   for (unsigned i = 0; i < 4; ++i) {
     if (families[0][i].size != 0) mask |= 1u << i;
   }
-  LOG_INF("TTF", "X3MAP families=%u body_mask=%u before=%lu after=%lu reserved=%lu", static_cast<unsigned>(count),
-          mask, static_cast<unsigned long>(freeMapPages), static_cast<unsigned long>(flash_.freeMapPages()),
+  LOG_INF("TTF", "X3MAP families=%u body_mask=%u before=%lu after=%lu reserved=%lu", static_cast<unsigned>(count), mask,
+          static_cast<unsigned long>(freeMapPages), static_cast<unsigned long>(flash_.freeMapPages()),
           static_cast<unsigned long>(reserved));
 #endif
   LOG_INF("TTF",
