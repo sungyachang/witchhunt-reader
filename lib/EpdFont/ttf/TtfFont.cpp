@@ -320,6 +320,16 @@ bool TtfFontSet::load(const Files* families, const uint8_t count, const uint8_t 
   sdPageReads_ = 0;
   for (uint8_t f = 0; f < count; ++f) readsCard_ = readsCard_ || fonts_[f]->readsCard();
   if (store_.wipePending() && mode == Install::IfNeeded) wipeIfPending(onBusy);
+#if SERIAL_TEST_API
+  // X3 verification build only. The standard install line reports the planner input.
+  unsigned mask = 0;
+  for (unsigned i = 0; i < 4; ++i) {
+    if (families[0][i].size != 0) mask |= 1u << i;
+  }
+  LOG_INF("TTF", "X3MAP families=%u body_mask=%u before=%lu after=%lu reserved=%lu", static_cast<unsigned>(count),
+          mask, static_cast<unsigned long>(freeMapPages), static_cast<unsigned long>(flash_.freeMapPages()),
+          static_cast<unsigned long>(reserved));
+#endif
   LOG_INF("TTF",
           "%u famil%s loaded: %u B scratch, %u B SD pages (made on a miss), %u B per native size and style, log %lu of "
           "%lu B used",
