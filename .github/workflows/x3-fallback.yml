@@ -1,0 +1,226 @@
+name: X3 fallback verification
+on:
+  push:
+    branches: [test/intra-family-x3]
+permissions:
+  contents: read
+jobs:
+  build:
+    # Every board is its own binary (the C3 X3/X4 pair shares one), so each
+    # gets its own leg. fail-fast is off so a break on one board still reports
+    # the others' result.
+    #
+    # Asset names match what the firmware's own OTA check asks GitHub for (see
+    # src/network/FirmwareBoardTag.h): plain firmware.bin for the combined C3
+    # X3/X4 binary, firmware-<board>.bin for every other board. They must match
+    # the list in pr-firmware-links.yml.
+    #
+    # A board's release envs go into release.yml/release_candidate.yml once it
+    # is validated enough to publish (see the note there), or as an
+    # experimental leg.
+    name: Build (${{ matrix.label }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - env: default
+            mcu: c3
+            label: X3/X4
+            asset: firmware.bin
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+
+      # terser minifies the inline JS in the embedded web pages (see
+      # scripts/build_html.py). Without it the build still succeeds, but the
+      # generated pages are ~17% larger - so CI installs it to match a release.
+      - name: Install web asset tooling
+        run: npm ci
+
+      - name: Install PlatformIO Core
+        run: uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.2.zip
+
+      # Keyed per MCU family, not per env: the C3 and S3 legs pull different
+      # toolchain packages, but every S3 env pulls the same ones (board-specific
+      # libraries land in .pio/libdeps, which is not cached). One entry per
+      # family keeps the repo's 10 GiB cache from evicting itself: an entry is
+      # ~2 GiB, and five per-env entries already took 9.8 GiB. Parallel S3 legs
+      # on a miss all build it; one saves, the others log "another job may be
+      # creating this cache" and go on. The dev and release envs of a family
+      # share the entry too, so a release build starts warm from master's.
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-v3-${{ runner.os }}-${{ matrix.mcu }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
+          restore-keys: pio-v3-${{ runner.os }}-${{ matrix.mcu }}-
+
+      - name: Pin pioarduino core inside the platform penv
+        run: |
+          set -euo pipefail
+          # Envs with custom_sdkconfig / custom_component_remove (every C3 env, via
+          # [firmware_tuned]) run a nested `pio run` from ~/.platformio/penv, which the
+          # platform sets up with the newest core ("pioarduino>=6.2.0"). Two cores that want
+          # different tool-scons versions reinstall it over each other, and SCons loses its
+          # package mid-build ("No module named 'SCons.Tool.FortranCommon'"; seen with
+          # platform 55.03.311 and cores 6.1.19 and 6.2.0). Keep the penv core on the same
+          # version as the outer core installed above.
+          # See https://github.com/pioarduino/platform-espressif32/issues/529
+          pio pkg install -e ${{ matrix.env }}
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.2.2"
+          ~/.platformio/penv/bin/pio --version
+
+      - name: Build CrossPoint
+        run: |
+          set -euo pipefail
+          pio run -e ${{ matrix.env }} 2>&1 | tee pio.log
+
+      # No second `pio run` in this job, ever. PlatformIO wipes ALL of .pio/build/ when its
+      # project checksum changes, and that checksum includes the list of files under src/. On a
+      # fresh runner the first run generates src/network/html/*.generated.h AFTER the checksum
+      # is taken, so a second run in the same checkout (a benchmark compile used to sit here)
+      # sees new files, deletes the tree, and the upload below finds no firmware.bin.
+
+      # A missing terser is only a warning in build_html.py, so that the build
+      # still works for contributors without node. In CI it must be an error:
+      # silently shipping ~10KB of un-mangled JS is exactly the regression this
+      # tooling exists to prevent.
+      - name: Verify web assets were minified
+        run: |
+          if grep -q "terser not found" pio.log; then
+            echo "::error::terser did not run - embedded web pages are ~17% larger than a release build"
+            exit 1
+          fi
+
+      - name: Extract firmware stats
+        run: |
+          set -euo pipefail
+          ram_line="$(grep -E "RAM:\\s" -m1 pio.log || true)"
+          flash_line="$(grep -E "Flash:\\s" -m1 pio.log || true)"
+          {
+            echo "## Firmware build stats (${{ matrix.label }})"
+            if [ -n "$ram_line" ]; then echo "- ${ram_line}"; else echo "- RAM: not found"; fi
+            if [ -n "$flash_line" ]; then echo "- ${flash_line}"; else echo "- Flash: not found"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Every env builds a file called firmware.bin; copy it to the board's
+      # asset name so the downloaded file says which board it is for. The X3/X4
+      # leg's asset IS firmware.bin, so it needs no copy.
+      - name: Name the release asset
+        if: matrix.asset
+        run: |
+          if [ "${{ matrix.asset }}" != "firmware.bin" ]; then
+            cp ".pio/build/${{ matrix.env }}/firmware.bin" \
+               ".pio/build/${{ matrix.env }}/${{ matrix.asset }}"
+          fi
+
+      # The network test API lets a computer drive the reader over Wi-Fi, so it belongs in its own env only.
+      - name: Check that the download holds no network test API
+        if: matrix.asset
+        run: |
+          if grep -aq "net-test.key" ".pio/build/${{ matrix.env }}/firmware.bin"; then
+            echo "::error::NETWORK_TEST_API is on in ${{ matrix.env }}; it belongs in default_netapi only"
+            exit 1
+          fi
+
+      # The web interface is not in the firmware: build_html.py writes it as one
+      # bundle, web-<hash>.bin, which the device fetches from the release or the
+      # user uploads (src/network/WebAssets.h). Every leg builds the same bundle,
+      # because the pages are board-independent and the bundle is
+      # byte-reproducible, so the merged download holds one copy for all boards.
+      - name: Check the web bundle
+        id: web
+        run: |
+          set -euo pipefail
+          count=$(ls .pio/build/${{ matrix.env }}/web-*.bin 2>/dev/null | wc -l)
+          if [ "$count" != "1" ]; then
+            echo "::error::expected one web-*.bin in .pio/build/${{ matrix.env }}, found $count"
+            exit 1
+          fi
+          echo "name=$(basename .pio/build/${{ matrix.env }}/web-*.bin)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload ${{ matrix.asset }} artifact
+        if: matrix.asset
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.asset }}
+          path: |
+            .pio/build/${{ matrix.env }}/${{ matrix.asset }}
+            .pio/build/${{ matrix.env }}/web-*.bin
+          if-no-files-found: error
+
+      # The bundle again, on its own, for pr-firmware-links.yml to link: a PR build is not
+      # published, so its setup page cannot download the bundle and the tester has to supply it.
+  unit-tests:
+    runs-on: ubuntu-latest
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      # Runner images roll out unevenly: the compiler's bytes, not its mtime, say whether a cached object still stands.
+      CCACHE_COMPILERCHECK: content
+      # A whole build is about 40 MB, and the repository's cache budget is nearly all PlatformIO's.
+      CCACHE_MAXSIZE: 100M
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build ccache
+
+      - name: Cache googletest source
+        uses: actions/cache@v4
+        with:
+          path: build/test/_deps/googletest-src
+          key: ${{ runner.os }}-googletest-${{ hashFiles('test/CMakeLists.txt') }}
+
+      # Saved from master only: a pull request starts from master's objects and compiles what it changed.
+      - name: Restore compiled objects
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-
+
+      - name: Configure
+        run: cmake -S test -B build/test -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: TinyUSB build tests
+        run: python3 -m unittest discover -s test/tinyusb -v
+
+      - name: Link-time optimisation build tests
+        run: python3 -m unittest discover -s test/lto -v
+
+      - name: Build
+        run: |
+          ccache --zero-stats
+          cmake --build build/test
+          ccache --show-stats
+
+      - name: Save compiled objects
+        if: github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-${{ github.sha }}
+
+      - name: Run tests
+        run: ctest --test-dir build/test --output-on-failure -j
