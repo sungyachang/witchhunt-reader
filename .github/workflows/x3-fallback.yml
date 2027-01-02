@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: a2be49c081c6c2fe5102407fb914191dca603dd4
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -40,6 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: a2be49c081c6c2fe5102407fb914191dca603dd4
           submodules: recursive
 
       - uses: actions/setup-python@v6
@@ -198,6 +201,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: a2be49c081c6c2fe5102407fb914191dca603dd4
           submodules: recursive
 
       - name: Install build tools
